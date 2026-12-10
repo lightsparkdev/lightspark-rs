@@ -173,7 +173,6 @@ impl LightsparkSigner {
         let signature = secp.sign_ecdsa(&msg, &signing_key);
 
         debug!("Derivation: {}", derivation_path);
-        debug!("Signing Key: {}", hex::encode(signing_key.as_ref()));
         debug!(
             "Verification Key: {}",
             signing_key.public_key(&secp).to_string()

@@ -89,7 +89,7 @@ async fn main() -> std::io::Result<()> {
     let config = config::Config::new_from_env();
     let port = config.api_port;
 
-    info!(config = format!("{:?}", config), "Starting Remote Signer.");
+    info!("Starting Remote Signer on port {}.", port);
     HttpServer::new(move || {
         App::new()
             .app_data(web::Data::new(config.clone()))
