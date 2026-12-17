@@ -9,11 +9,11 @@ use cbc::cipher::block_padding::Pkcs7;
 use cbc::cipher::{BlockDecryptMut, KeyIvInit};
 use pbkdf2::pbkdf2_hmac;
 use rand::RngCore;
-use rsa::pss::BlindedSigningKey;
-use rsa::sha2::Sha256;
-use rsa::signature::{RandomizedSigner, SignatureEncoding};
-use rsa::{pkcs8::DecodePrivateKey, RsaPrivateKey};
+use rsa::pss::SigningKey;
+use rsa::signature::{SignatureEncoding, Signer};
+use rsa::{pkcs8::DecodePrivateKey, PrivateKey};
 use serde_json::{json, Error, Value};
+use sha2::Sha256;
 
 const KEY_LEN: usize = 32;
 const IV_LEN: usize = 12;
@@ -177,12 +177,11 @@ pub fn sign_payload(payload: &[u8], signing_key: &[u8]) -> Result<String, Crypto
         signing_key.to_vec()
     };
 
-    let key =
-        RsaPrivateKey::from_pkcs8_der(&signing_key).map_err(|_| CryptoError::SigningKeyError)?;
-    let signing_key = BlindedSigningKey::<Sha256>::new(key);
-    let mut rng = rand::thread_rng();
-
-    let signature = signing_key.sign_with_rng(&mut rng, payload);
+    let key = PrivateKey::from_pkcs8_der(&signing_key).map_err(|_| CryptoError::SigningKeyError)?;
+    // PSS with SHA-256 and a 32-byte salt. Blinding and the salt use the system RNG.
+    let signature = SigningKey::<rsa::sha2::Sha256>::new(key)
+        .try_sign(payload)
+        .map_err(|_| CryptoError::SigningKeyError)?;
 
     Ok(json!({
         "v": 1,
@@ -223,6 +222,61 @@ mod tests {
                 decrypt_private_key(header, value, "password").is_err(),
                 "{header}"
             );
+        }
+    }
+
+    // 2048-bit RSA test key, PKCS#8 DER in base64. Used only by these tests.
+    const TEST_RSA_KEY: &str = concat!(
+        "MIIEvAIBADANBgkqhkiG9w0BAQEFAASCBKYwggSiAgEAAoIBAQDGcFCEdKgCbqn3N7lsQ4RsRWSt",
+        "/mokvCfuDjd1d5Heg773S2UHK3EfF5QRvY08DoP1sxZPtAoZSVUFRLeHbommQQ8wzp30hArtDtS+",
+        "XLbSqsIQRlbFm6WghomyrrerYnwNI5gs8lXpvFf2sOUwtKGEJGIlRWckK1TjdBZPPdRgDy9tR1Ar",
+        "sB7uSfqQ/cMCDNiUtQgk7xAFd4YgYUHA0SaPdA14NB4zbBgvtgp/zBehTsYiz8szWfq0X/RNjktU",
+        "iUgIknWVNOaJgOcUmnL186D7CPiJVfX5w2LT2whh5FuGuSocYO83N575KhcQ6sRAgD6tJJHsCPXY",
+        "bwMuN1yPRmOlAgMBAAECggEAY9RZDWnKo/6cTxyfkdGdqwJ2Ffpp17U4uVA5okTXA4Rv6+ToHGVE",
+        "cYnhGdOsW8xJoq/Hx60hb3su5ImfcuivIw6T38/yMvLCtGPDr0jhSLZTDvDz8lHNTyaf215+VCAl",
+        "nE6N3f7ELeRstFRl2MzmfJ35KhryOoX6HLtoBdFrKC9X6ghu8wCuZgSv7VgDRpXswbnljqO5kV0M",
+        "6ttlMW8BCCDa0q3PU85N0/EPEUaqX0ySvI/xjkFOQstBysHxDLmuwy2Yr9TiUCAGUhqa7xMYc5WD",
+        "gGcgb0wMQ8ul2pC938vc190HCfQh2rBL2xUMc43zjhdOMdAW6aqoB4/QYesTQQKBgQD1XCbYUawG",
+        "4n8T2gFz+YEZb12lFmehAPEjEMMqMa0RZ4awC/h5jm7j5YrBNpf4uaJKAvrYTfyJKRHPesgZ673B",
+        "D9BSkBh48frTkUC52N6KvUOTxjM3qMMYq5ca1hOrx4N1rLbinX3SpOpZb4iHdm/qfryUweHBsoMh",
+        "6w0dyyKU2QKBgQDPC0UENaQ8hNW1xCufIPLVxlQFzKDednlTHPhk81mL2lgHMT92mmqgVykC262A",
+        "Dm1vjWasr8ROLujrZV9gDdmVz55Xxv9PQWFYlhZNb6a5Wv9XJMteh1GatXVIXBLWeQUABO6+YzGD",
+        "yRcMwcFXon347lNlF+dvVQJuSC6j8QIVrQKBgFYyubLlfnosuFhRDpGf5ir5ZPzKkj2OByk6ilYY",
+        "faTPqhHPIswRrgOCcOzQMTPAg7NcuKOlQkMtmoQ5rnLszw00cQuQdAiJeoU5UnP4LLaxJzyTNQso",
+        "zuGr5roW23JN9XEx7E5Q5hNKvMoO1PhCM68+NyJLuvRBsrAH0+PTqaKBAoGAIsK2nKVQ5KQ8qR69",
+        "YCMNAh0hIDQh0he7+NtFTNWadCN9Yf+/su7r9e2MQiGVuIkzkGYCFf4QjDvN+S902tCYdlF8OSp8",
+        "1NaaPGA+cFPNfxMrCXtw9XbsmXfbsAFdXErHLyCk4KwQtRp+1zJ0fn0Wf0OsFq3zujpghRlzUyz0",
+        "d6UCgYBU6zNIccmFOdvcMu9Ga5fBm9qjOEK61nHpGHLmxjfKwcZGZMPIUnWiRps65KK9fBG8v5MY",
+        "zDnoNqwoIQQRn9QCB48RE6RX5gathtO5IB65ujxhZ59epQ46tzQDB0OZ+4jSnkC/rQXgAvJTzF0S",
+        "VLwD1syDGIZrCV7ptFTfLdq5fg==",
+    );
+
+    #[test]
+    fn signs_with_rsa_pss_sha256_and_a_32_byte_salt() {
+        use rsa::pss::{Signature, VerifyingKey};
+        use rsa::signature::Verifier;
+
+        let key_der = base64::engine::general_purpose::STANDARD
+            .decode(TEST_RSA_KEY)
+            .unwrap();
+        let public_key = PrivateKey::from_pkcs8_der(&key_der)
+            .unwrap()
+            .to_public_key();
+        // Checks the salt length too: it must be the SHA-256 output size.
+        let verifying_key = VerifyingKey::<rsa::sha2::Sha256>::new(public_key);
+
+        // The key can be raw DER or base64 DER.
+        for key in [key_der.as_slice(), TEST_RSA_KEY.as_bytes()] {
+            let output: Value =
+                serde_json::from_str(&sign_payload(b"payload", key).unwrap()).unwrap();
+            assert_eq!(output["v"], 1);
+            let signature = base64::engine::general_purpose::STANDARD
+                .decode(output["signature"].as_str().unwrap())
+                .unwrap();
+            assert_eq!(signature.len(), 256);
+            let signature = Signature::try_from(signature.as_slice()).unwrap();
+            assert!(verifying_key.verify(b"payload", &signature).is_ok());
+            assert!(verifying_key.verify(b"other payload", &signature).is_err());
         }
     }
 
